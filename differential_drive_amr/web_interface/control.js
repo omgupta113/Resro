@@ -555,14 +555,24 @@ function confirmSaveMap() {
         setNameTopic.publish(nameMsg);
         addLog('📝 Setting map name to: ' + customName);
 
+        // Send waypoints to backend before saving
+        sendWaypointsToBackend();
+
+        // Wait a bit for messages to be received
+        setTimeout(function() {
+            saveMapNow();
+        }, 300);
+    } else {
+        // Save with auto-generated timestamp name
+        addLog('💾 Saving map with auto-generated name...');
+
+        // Send waypoints to backend before saving
+        sendWaypointsToBackend();
+
         // Wait a bit for message to be received
         setTimeout(function() {
             saveMapNow();
         }, 200);
-    } else {
-        // Save with auto-generated timestamp name
-        addLog('💾 Saving map with auto-generated name...');
-        saveMapNow();
     }
 
     // Hide form
@@ -694,6 +704,9 @@ function saveWaypoint() {
 
     currentWaypoints.push(waypoint);
 
+    // Send waypoints to backend
+    sendWaypointsToBackend();
+
     addLog('✅ Waypoint saved: ' + name + ' at (' + x.toFixed(2) + ', ' + y.toFixed(2) + ')');
     alert('Waypoint "' + name + '" saved successfully!');
 
@@ -772,6 +785,10 @@ function deleteWaypoint(index) {
     if (confirm('Delete waypoint "' + wp.name + '"?')) {
         currentWaypoints.splice(index, 1);
         addLog('🗑️ Deleted waypoint: ' + wp.name);
+
+        // Send updated waypoints to backend
+        sendWaypointsToBackend();
+
         updateWaypointList();
         drawMap();
     }
@@ -784,6 +801,40 @@ function navigateToWaypoint(index) {
     // TODO: Send navigation goal to Nav2
     // This would use a goal pose publisher or action client
     alert('Navigation to "' + wp.name + '" would be implemented here.\nPosition: (' + wp.x.toFixed(2) + ', ' + wp.y.toFixed(2) + ')');
+}
+
+function sendWaypointsToBackend() {
+    // Send current waypoints array to backend via ROS topic
+    console.log('[DEBUG] sendWaypointsToBackend called, currentWaypoints:', currentWaypoints);
+
+    if (!ros || !ros.isConnected) {
+        addLog('⚠️ Cannot send waypoints: ROS not connected');
+        console.error('[ERROR] ROS not connected');
+        return;
+    }
+
+    if (currentWaypoints.length === 0) {
+        addLog('ℹ️ No waypoints to send (empty list)');
+        console.log('[DEBUG] No waypoints to send');
+        return;
+    }
+
+    var waypointsTopic = new ROSLIB.Topic({
+        ros: ros,
+        name: '/set_waypoints_data',
+        messageType: 'std_msgs/msg/String'
+    });
+
+    var waypointsJSON = JSON.stringify(currentWaypoints);
+    console.log('[DEBUG] Sending waypoints JSON:', waypointsJSON);
+
+    var waypointsMsg = new ROSLIB.Message({
+        data: waypointsJSON
+    });
+
+    waypointsTopic.publish(waypointsMsg);
+    addLog('📤 Sent ' + currentWaypoints.length + ' waypoints to backend');
+    console.log('[SUCCESS] Published ' + currentWaypoints.length + ' waypoints to /set_waypoints_data');
 }
 
 // ============================================

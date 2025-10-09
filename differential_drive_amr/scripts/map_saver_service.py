@@ -208,12 +208,22 @@ class MapSaverService(Node):
         self.get_logger().info(f"Saved map YAML: {yaml_filename}")
 
     def create_waypoints_file(self, filename):
-        """Create initial waypoints JSON file"""
-        waypoints_data = {
-            "map_name": self.map_name,
-            "created_date": datetime.now().isoformat(),
-            "last_modified": datetime.now().isoformat(),
-            "waypoints": [
+        """Create waypoints JSON file with user waypoints if available"""
+        # Parse waypoints from frontend if available
+        waypoints_list = []
+
+        if self.waypoints_json:
+            try:
+                # Parse the JSON string from frontend
+                waypoints_list = json.loads(self.waypoints_json)
+                self.get_logger().info(f"Using {len(waypoints_list)} waypoints from frontend")
+            except json.JSONDecodeError as e:
+                self.get_logger().error(f"Failed to parse waypoints JSON: {e}")
+                waypoints_list = []
+
+        # If no waypoints from frontend, add default home waypoint
+        if len(waypoints_list) == 0:
+            waypoints_list = [
                 {
                     "id": "home",
                     "name": "Home",
@@ -222,15 +232,26 @@ class MapSaverService(Node):
                     "z": 0.0,
                     "yaw": 0.0,
                     "description": "Default home position",
-                    "type": "default"
+                    "type": "default",
+                    "created_date": datetime.now().isoformat()
                 }
             ]
+            self.get_logger().info("No waypoints received, using default home waypoint")
+
+        waypoints_data = {
+            "map_name": self.map_name,
+            "created_date": datetime.now().isoformat(),
+            "last_modified": datetime.now().isoformat(),
+            "waypoints": waypoints_list
         }
 
         with open(filename, 'w') as f:
             json.dump(waypoints_data, f, indent=2)
 
-        self.get_logger().info(f"Created waypoints file: {filename}")
+        self.get_logger().info(f"Created waypoints file: {filename} with {len(waypoints_list)} waypoints")
+
+        # Clear waypoints data after saving
+        self.waypoints_json = None
 
     def update_map_database(self, map_name, map_dir):
         """Update the master map database"""
