@@ -19,7 +19,7 @@ class IMUPublisher(Node):
         self.timer = self.create_timer(timer_period, self.timer_callback)
         
         # Initialize UART and BNO08x
-        self.uart = serial.Serial("/dev/serial0", baudrate=115200, timeout=0.1)
+        self.uart = serial.Serial("/dev/ttyAMA0", baudrate=115200, timeout=0.5)
         self.rvc = BNO08x_RVC(self.uart)
         
     def timer_callback(self):

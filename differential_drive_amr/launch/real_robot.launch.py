@@ -6,6 +6,7 @@ from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 import os
+from launch_ros.parameter_descriptions import ParameterValue
 
 def generate_launch_description():
     # Get package share directory
@@ -35,12 +36,11 @@ def generate_launch_description():
         name='joint_state_publisher',
         parameters=[{'use_sim_time': False}]
     )
-    robot_description1 = Command(['ros2 param get --hide-type /robot_state_publisher robot_description'])
 
     controller_manager_node = Node(
         package='controller_manager',
         executable='ros2_control_node',
-        parameters=[{'robot_description': robot_description1},controller_params_path]
+        parameters=[{'robot_description': robot_description_content},controller_params_path]
         # output='screen'
     )
 
@@ -91,6 +91,7 @@ def generate_launch_description():
                     lidar_share,'launch','ydlidar_launch.py'
                 )])
     )
+    # -------- IMU driver --------
     imu_script_path = os.path.join(pkg_share, 'scripts', 'imu.py')
     imu_node = ExecuteProcess(
         cmd=['python3', imu_script_path],

@@ -7,16 +7,29 @@ endif()
 
 # find dependencies
 find_package(ament_cmake REQUIRED)
-# uncomment the following section in order to fill in
-# further dependencies manually.
-# find_package(<dependency> REQUIRED)
+
+# Install directories (urdf, launch, rviz, config, web_interface, maps)
 install(
-  DIRECTORY urdf launch rviz config 
+  DIRECTORY urdf launch rviz config web_interface maps
   DESTINATION share/${PROJECT_NAME}/
 )
+
+# Install scripts to share directory (where launch file expects them)
 install(
   DIRECTORY scripts/
-  DESTINATION lib/${PROJECT_NAME}
+  DESTINATION share/${PROJECT_NAME}/scripts
   USE_SOURCE_PERMISSIONS
 )
+
+# Also install scripts to lib directory (standard ROS2 practice for executables)
+install(
+  PROGRAMS
+    scripts/imu.py
+    scripts/velocity_forwarder.py
+    scripts/robot_control_manager.py
+    scripts/map_saver_service.py
+    scripts/print_access_info.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 ament_package()
