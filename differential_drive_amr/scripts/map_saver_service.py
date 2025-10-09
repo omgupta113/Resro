@@ -71,9 +71,44 @@ class MapSaverService(Node):
             self.save_map_callback
         )
 
+        # Create service to list available maps
+        self.list_maps_service = self.create_service(
+            Trigger,
+            'list_available_maps',
+            self.list_maps_callback
+        )
+
+        # Publisher to send maps list
+        self.maps_list_publisher = self.create_publisher(
+            String,
+            'available_maps_list',
+            10
+        )
+
+        # Publisher to send waypoints list
+        self.waypoints_publisher = self.create_publisher(
+            String,
+            'map_waypoints',
+            10
+        )
+
+        # Subscribe to request for specific map's waypoints
+        # Use compatible QoS with rosbridge (TRANSIENT_LOCAL)
+        from rclpy.qos import QoSProfile, DurabilityPolicy
+        waypoints_qos = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+
+        self.request_waypoints_sub = self.create_subscription(
+            String,
+            'request_map_waypoints',
+            self.request_waypoints_callback,
+            waypoints_qos
+        )
+
         # Publisher for status updates
         self.get_logger().info('Map Saver Service initialized')
         self.get_logger().info(f'Maps directory: {self.maps_dir}')
+        self.get_logger().info('Services: /save_current_map, /list_available_maps')
+        self.get_logger().info('Topics: /available_maps_list, /map_waypoints, /request_map_waypoints')
 
     def map_callback(self, msg):
         """Store the latest map"""
@@ -281,6 +316,88 @@ class MapSaverService(Node):
             json.dump(database, f, indent=2)
 
         self.get_logger().info(f"Updated map database: {database_file}")
+
+    def list_maps_callback(self, request, response):
+        """Service callback to list all available maps"""
+        try:
+            database_file = os.path.join(self.maps_dir, 'map_database.json')
+
+            if not os.path.exists(database_file):
+                response.success = False
+                response.message = "No maps database found. Save a map first."
+                return response
+
+            with open(database_file, 'r') as f:
+                database = json.load(f)
+
+            maps_count = len(database.get("maps", []))
+
+            # Publish the maps list to topic
+            maps_msg = String()
+            maps_msg.data = json.dumps(database)
+            self.maps_list_publisher.publish(maps_msg)
+
+            response.success = True
+            response.message = f"Found {maps_count} maps. Published to /available_maps_list"
+            self.get_logger().info(f"Listed {maps_count} available maps")
+
+        except Exception as e:
+            response.success = False
+            response.message = f"Failed to list maps: {str(e)}"
+            self.get_logger().error(response.message)
+
+        return response
+
+    def request_waypoints_callback(self, msg):
+        """Callback when frontend requests waypoints for a specific map"""
+        map_name = msg.data.strip()
+        self.get_logger().info(f"🔔 Received waypoint request for map: '{map_name}'")
+
+        try:
+            # Find map in database
+            database_file = os.path.join(self.maps_dir, 'map_database.json')
+
+            if not os.path.exists(database_file):
+                self.get_logger().error(f"Map database not found")
+                return
+
+            with open(database_file, 'r') as f:
+                database = json.load(f)
+
+            map_entry = None
+            for m in database.get("maps", []):
+                if m["name"] == map_name:
+                    map_entry = m
+                    break
+
+            if not map_entry:
+                self.get_logger().error(f"Map '{map_name}' not found in database")
+                return
+
+            # Load waypoints from the map's waypoints.json
+            map_dir = map_entry["path"]
+            waypoints_file = os.path.join(map_dir, "waypoints.json")
+
+            if not os.path.exists(waypoints_file):
+                self.get_logger().warn(f"Waypoints file not found for map '{map_name}'")
+                waypoints_data = {
+                    "map_name": map_name,
+                    "waypoints": []
+                }
+            else:
+                with open(waypoints_file, 'r') as f:
+                    waypoints_data = json.load(f)
+
+            # Publish waypoints
+            waypoints_msg = String()
+            waypoints_msg.data = json.dumps(waypoints_data)
+            self.waypoints_publisher.publish(waypoints_msg)
+
+            waypoint_count = len(waypoints_data.get("waypoints", []))
+            self.get_logger().info(f"Published {waypoint_count} waypoints for map '{map_name}'")
+
+        except Exception as e:
+            self.get_logger().error(f"Failed to load waypoints for map '{map_name}': {str(e)}")
 
 def main(args=None):
     rclpy.init(args=args)

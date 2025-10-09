@@ -262,8 +262,16 @@
                     <span id="localization-status" class="status-indicator status-stopped"></span>
                     Localization
                 </h2>
+                <div style="margin-bottom: 10px;">
+                    <label for="map-selector" style="display: block; margin-bottom: 5px; font-weight: bold;">Select Map:</label>
+                    <select id="map-selector" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px;">
+                        <option value="">-- Choose a map --</option>
+                    </select>
+                    <button onclick="loadAvailableMaps()" style="margin-top: 5px; padding: 5px 10px; background: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer;">🔄 Refresh Maps</button>
+                    <button onclick="loadSelectedMapWaypoints()" style="margin-top: 5px; padding: 5px 10px; background: #6c757d; color: white; border: none; border-radius: 4px; cursor: pointer;">📍 Load Waypoints</button>
+                </div>
                 <div class="button-group">
-                    <button class="btn-start" onclick="startSubsystem('localization')">Start</button>
+                    <button class="btn-start" onclick="startLocalizationWithMap()">Start Localization</button>
                     <button class="btn-stop" onclick="stopSubsystem('localization')">Stop</button>
                 </div>
             </div>

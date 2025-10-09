@@ -899,3 +899,242 @@ function drawWaypoints() {
         mapContext.restore();
     });
 }
+
+// ============================================
+// MAP SELECTION AND LOCALIZATION
+// ============================================
+
+let availableMaps = [];
+let listMapsService = null;
+let loadedMapWaypoints = [];
+
+function loadAvailableMaps() {
+    console.log('[DEBUG] Loading available maps...');
+
+    if (!ros || !ros.isConnected) {
+        addLog('⚠️ Cannot load maps: ROS not connected');
+        alert('Please connect to ROS first');
+        return;
+    }
+
+    // Create service client if not exists
+    if (!listMapsService) {
+        listMapsService = new ROSLIB.Service({
+            ros: ros,
+            name: '/list_available_maps',
+            serviceType: 'std_srvs/srv/Trigger'
+        });
+    }
+
+    // Subscribe to maps list topic
+    var mapsListTopic = new ROSLIB.Topic({
+        ros: ros,
+        name: '/available_maps_list',
+        messageType: 'std_msgs/msg/String'
+    });
+
+    // Set up one-time subscriber
+    mapsListTopic.subscribe(function(message) {
+        try {
+            var database = JSON.parse(message.data);
+            availableMaps = database.maps || [];
+
+            // Populate dropdown
+            var selector = document.getElementById('map-selector');
+            selector.innerHTML = '<option value="">-- Choose a map --</option>';
+
+            availableMaps.forEach(function(map) {
+                var option = document.createElement('option');
+                option.value = map.name;
+                option.textContent = map.name + ' (' + map.created_date.substring(0, 10) + ')';
+                option.dataset.path = map.path + '/' + map.yaml_file;
+                selector.appendChild(option);
+            });
+
+            addLog('✅ Loaded ' + availableMaps.length + ' maps');
+            console.log('[SUCCESS] Loaded maps:', availableMaps);
+
+            // Unsubscribe after receiving
+            mapsListTopic.unsubscribe();
+        } catch (e) {
+            addLog('❌ Failed to parse maps list: ' + e.message);
+            console.error('[ERROR] Failed to parse maps:', e);
+        }
+    });
+
+    // Call service to trigger map list publication
+    var request = new ROSLIB.ServiceRequest({});
+    listMapsService.callService(request, function(result) {
+        if (!result.success) {
+            addLog('❌ ' + result.message);
+            alert(result.message);
+        }
+    }, function(error) {
+        addLog('❌ Failed to call list maps service: ' + error);
+        console.error('[ERROR] Service call failed:', error);
+    });
+}
+
+function loadSelectedMapWaypoints() {
+    var selector = document.getElementById('map-selector');
+    var selectedMapName = selector.value;
+
+    if (!selectedMapName) {
+        alert('Please select a map first');
+        return;
+    }
+
+    if (!ros || !ros.isConnected) {
+        alert('ROS not connected!');
+        return;
+    }
+
+    console.log('[DEBUG] Requesting waypoints for map:', selectedMapName);
+    addLog('📍 Loading waypoints for map: ' + selectedMapName);
+
+    // Subscribe to waypoints topic FIRST
+    var waypointsTopic = new ROSLIB.Topic({
+        ros: ros,
+        name: '/map_waypoints',
+        messageType: 'std_msgs/msg/String'
+    });
+
+    // Set up timeout in case no response
+    var timeoutId = setTimeout(function() {
+        addLog('⚠️ No response after 5 seconds. Backend may not be running.');
+        console.warn('[WARN] Waypoint request timed out');
+        waypointsTopic.unsubscribe();
+    }, 5000);
+
+    // Set up subscriber
+    waypointsTopic.subscribe(function(message) {
+        clearTimeout(timeoutId); // Cancel timeout
+
+        console.log('[DEBUG] Received waypoint data:', message.data);
+
+        try {
+            var waypointsData = JSON.parse(message.data);
+            loadedMapWaypoints = waypointsData.waypoints || [];
+
+            addLog('✅ Loaded ' + loadedMapWaypoints.length + ' waypoints from map');
+            console.log('[SUCCESS] Loaded waypoints:', loadedMapWaypoints);
+
+            // Display waypoints in the list
+            displayLoadedWaypoints();
+
+            // Unsubscribe after receiving
+            waypointsTopic.unsubscribe();
+        } catch (e) {
+            addLog('❌ Failed to parse waypoints: ' + e.message);
+            console.error('[ERROR] Failed to parse waypoints:', e);
+            console.error('[ERROR] Raw data:', message.data);
+            waypointsTopic.unsubscribe();
+        }
+    });
+
+    // Wait for subscription to be established, then publish request
+    setTimeout(function() {
+        var requestTopic = new ROSLIB.Topic({
+            ros: ros,
+            name: '/request_map_waypoints',
+            messageType: 'std_msgs/msg/String'
+        });
+
+        var requestMsg = new ROSLIB.Message({
+            data: selectedMapName
+        });
+
+        requestTopic.publish(requestMsg);
+        console.log('[DEBUG] Published waypoint request for:', selectedMapName);
+    }, 500); // Wait 500ms for subscription to establish
+}
+
+function displayLoadedWaypoints() {
+    if (loadedMapWaypoints.length === 0) {
+        addLog('ℹ️ No waypoints found in this map');
+        return;
+    }
+
+    // Update the waypoint list display
+    var listDiv = document.getElementById('waypoint-list');
+    if (!listDiv) return;
+
+    var html = '<div style="background: #e3f2fd; border-radius: 8px; padding: 10px; margin-top: 10px;">';
+    html += '<h4 style="margin-top: 0; color: #1976d2;">📍 Loaded Waypoints from Map (' + loadedMapWaypoints.length + ')</h4>';
+
+    loadedMapWaypoints.forEach(function(wp, index) {
+        html += '<div style="border-bottom: 1px solid #90caf9; padding: 8px; display: flex; justify-content: space-between; align-items: center;">';
+        html += '<div>';
+        html += '<strong style="color: #0d47a1;">' + wp.name + '</strong><br>';
+        html += '<small style="color: #424242;">X: ' + wp.x.toFixed(2) + ', Y: ' + wp.y.toFixed(2) + ', Yaw: ' + wp.yaw.toFixed(2) + '</small>';
+        if (wp.description) {
+            html += '<br><small style="color: #616161;">' + wp.description + '</small>';
+        }
+        html += '</div>';
+        html += '<div>';
+        html += '<button onclick="navigateToLoadedWaypoint(' + index + ')" style="padding: 5px 10px; background: #1976d2; color: white; border: none; border-radius: 4px; cursor: pointer;">Go</button>';
+        html += '</div>';
+        html += '</div>';
+    });
+
+    html += '</div>';
+    listDiv.innerHTML = html + '<hr>' + listDiv.innerHTML;
+    listDiv.style.display = 'block';
+}
+
+function navigateToLoadedWaypoint(index) {
+    var wp = loadedMapWaypoints[index];
+    addLog('🎯 Navigating to loaded waypoint: ' + wp.name);
+
+    // TODO: Implement Nav2 action client
+    alert('Navigation to "' + wp.name + '" would be implemented here.\nPosition: (' + wp.x.toFixed(2) + ', ' + wp.y.toFixed(2) + ')');
+}
+
+function startLocalizationWithMap() {
+    var selector = document.getElementById('map-selector');
+    var selectedMapName = selector.value;
+    var selectedOption = selector.options[selector.selectedIndex];
+
+    if (!selectedMapName) {
+        alert('Please select a map first!');
+        addLog('❌ No map selected for localization');
+        return;
+    }
+
+    var mapPath = selectedOption.dataset.path;
+    console.log('[DEBUG] Starting localization with map:', mapPath);
+    addLog('🗺️ Starting localization with map: ' + selectedMapName);
+
+    // Publish selected map to backend
+    var mapSelectionTopic = new ROSLIB.Topic({
+        ros: ros,
+        name: '/selected_map_for_localization',
+        messageType: 'std_msgs/msg/String'
+    });
+
+    var mapMsg = new ROSLIB.Message({
+        data: mapPath
+    });
+
+    mapSelectionTopic.publish(mapMsg);
+    console.log('[SUCCESS] Published selected map path:', mapPath);
+
+    // Wait a moment for backend to receive map selection
+    setTimeout(function() {
+        // Start localization
+        startSubsystem('localization');
+    }, 200);
+}
+
+// Auto-load maps when connected
+var originalConnectROS = connectROS;
+connectROS = function() {
+    originalConnectROS();
+
+    // Wait for connection to establish
+    setTimeout(function() {
+        if (ros && ros.isConnected) {
+            loadAvailableMaps();
+        }
+    }, 1000);
+};

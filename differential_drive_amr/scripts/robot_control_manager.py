@@ -28,6 +28,17 @@ class RobotControlManager(Node):
         # Get package share directory
         self.pkg_share = get_package_share_directory('diffdrive_description')
 
+        # Store selected map for localization
+        self.selected_map_path = None
+
+        # Subscribe to map selection topic
+        self.create_subscription(
+            String,
+            'selected_map_for_localization',
+            self.selected_map_callback,
+            10
+        )
+
         # Create services for each subsystem
         self.create_service(Trigger, 'start_hardware', self.start_hardware_callback)
         self.create_service(Trigger, 'stop_hardware', self.stop_hardware_callback)
@@ -52,6 +63,11 @@ class RobotControlManager(Node):
         self.get_logger().info('  - /start_localization, /stop_localization')
         self.get_logger().info('  - /start_navigation, /stop_navigation')
 
+    def selected_map_callback(self, msg):
+        """Store the selected map path for localization"""
+        self.selected_map_path = msg.data
+        self.get_logger().info(f"Map selected for localization: {self.selected_map_path}")
+
     def start_process(self, name, launch_file):
         """Start a launch file as subprocess"""
         if self.processes[name] is not None and self.processes[name].poll() is None:
@@ -67,6 +83,32 @@ class RobotControlManager(Node):
             )
             self.get_logger().info(f"Started {name} (PID: {self.processes[name].pid})")
             return True, f"{name} started successfully"
+        except Exception as e:
+            self.get_logger().error(f"Failed to start {name}: {str(e)}")
+            return False, f"Failed to start {name}: {str(e)}"
+
+    def start_process_with_args(self, name, launch_file, args_dict):
+        """Start a launch file with arguments as subprocess"""
+        if self.processes[name] is not None and self.processes[name].poll() is None:
+            return False, f"{name} is already running"
+
+        try:
+            cmd = ['ros2', 'launch', 'diffdrive_description', launch_file]
+
+            # Add launch arguments
+            for key, value in args_dict.items():
+                cmd.append(f'{key}:={value}')
+
+            self.get_logger().info(f"Starting {name} with command: {' '.join(cmd)}")
+
+            self.processes[name] = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                preexec_fn=os.setsid  # Create new process group
+            )
+            self.get_logger().info(f"Started {name} (PID: {self.processes[name].pid})")
+            return True, f"{name} started successfully with map: {args_dict.get('map', 'default')}"
         except Exception as e:
             self.get_logger().error(f"Failed to start {name}: {str(e)}")
             return False, f"Failed to start {name}: {str(e)}"
@@ -133,7 +175,19 @@ class RobotControlManager(Node):
 
     # Localization callbacks
     def start_localization_callback(self, request, response):
-        response.success, response.message = self.start_process('localization', 'localization_nav.launch.py')
+        # Check if map was selected
+        if self.selected_map_path is None:
+            response.success = False
+            response.message = "No map selected. Please select a map first."
+            self.get_logger().error(response.message)
+            return response
+
+        # Start localization with selected map
+        response.success, response.message = self.start_process_with_args(
+            'localization',
+            'localization_nav.launch.py',
+            {'map': self.selected_map_path}
+        )
         return response
 
     def stop_localization_callback(self, request, response):
