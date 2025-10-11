@@ -1,0 +1,8 @@
+# Service to retrieve waypoints for a specific map
+# Request
+string map_name           # Name of the map to get waypoints for
+---
+# Response
+bool success
+string message
+string waypoints_json     # JSON string containing waypoints data

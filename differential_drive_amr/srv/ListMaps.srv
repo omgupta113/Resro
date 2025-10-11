@@ -1,0 +1,8 @@
+# Service to list all available maps
+# Request
+# (empty - no request data needed)
+---
+# Response
+bool success
+string message
+string maps_json          # JSON string containing maps database

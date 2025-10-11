@@ -535,58 +535,45 @@ function confirmSaveMap() {
     if (!saveMapService) {
         saveMapService = new ROSLIB.Service({
             ros: ros,
-            name: '/save_current_map',
-            serviceType: 'std_srvs/srv/Trigger'
+            name: '/save_map',
+            serviceType: 'diffdrive_description/srv/SaveMap'
         });
     }
 
-    // If custom name provided, publish it first
+    // Prepare waypoints JSON string
+    var waypointsJSON = '';
+    if (currentWaypoints.length > 0) {
+        waypointsJSON = JSON.stringify(currentWaypoints);
+        addLog('📌 Including ' + currentWaypoints.length + ' waypoints in map save');
+    }
+
+    // Prepare service request with all data
+    var request = new ROSLIB.ServiceRequest({
+        map_name: customName || '',  // Empty string for auto-generated name
+        waypoints_json: waypointsJSON
+    });
+
     if (customName) {
-        var setNameTopic = new ROSLIB.Topic({
-            ros: ros,
-            name: '/set_map_name',
-            messageType: 'std_msgs/msg/String'
-        });
-
-        var nameMsg = new ROSLIB.Message({
-            data: customName
-        });
-
-        setNameTopic.publish(nameMsg);
-        addLog('📝 Setting map name to: ' + customName);
-
-        // Send waypoints to backend before saving
-        sendWaypointsToBackend();
-
-        // Wait a bit for messages to be received
-        setTimeout(function() {
-            saveMapNow();
-        }, 300);
+        addLog('💾 Saving map as: ' + customName);
     } else {
-        // Save with auto-generated timestamp name
         addLog('💾 Saving map with auto-generated name...');
-
-        // Send waypoints to backend before saving
-        sendWaypointsToBackend();
-
-        // Wait a bit for message to be received
-        setTimeout(function() {
-            saveMapNow();
-        }, 200);
     }
 
-    // Hide form
-    document.getElementById('save-map-form').style.display = 'none';
-    document.getElementById('map-name-input').value = '';
-}
-
-function saveMapNow() {
-    var request = new ROSLIB.ServiceRequest({});
-
+    // Call service (single atomic call - no race conditions!)
     saveMapService.callService(request, function(result) {
         if (result.success) {
             addLog('✅ ' + result.message);
-            alert('Map saved successfully!\n' + result.message);
+            addLog('📂 Saved to: ' + result.saved_map_path);
+            alert('Map saved successfully!\n\n' +
+                  'Map name: ' + result.saved_map_name + '\n' +
+                  'Location: ' + result.saved_map_path);
+
+            // Clear waypoints after successful save
+            currentWaypoints = [];
+            updateWaypointList();
+
+            // Reload available maps
+            loadAvailableMaps();
         } else {
             addLog('❌ ' + result.message);
             alert('Failed to save map:\n' + result.message);
@@ -595,6 +582,10 @@ function saveMapNow() {
         addLog('❌ Service call failed: ' + error);
         alert('Failed to call map save service:\n' + error);
     });
+
+    // Hide form
+    document.getElementById('save-map-form').style.display = 'none';
+    document.getElementById('map-name-input').value = '';
 }
 
 // ============================================
@@ -704,11 +695,8 @@ function saveWaypoint() {
 
     currentWaypoints.push(waypoint);
 
-    // Send waypoints to backend
-    sendWaypointsToBackend();
-
     addLog('✅ Waypoint saved: ' + name + ' at (' + x.toFixed(2) + ', ' + y.toFixed(2) + ')');
-    alert('Waypoint "' + name + '" saved successfully!');
+    alert('Waypoint "' + name + '" saved successfully!\n\nRemember to save the map to persist waypoints.');
 
     // Clear form
     document.getElementById('waypoint-name').value = '';
@@ -786,9 +774,6 @@ function deleteWaypoint(index) {
         currentWaypoints.splice(index, 1);
         addLog('🗑️ Deleted waypoint: ' + wp.name);
 
-        // Send updated waypoints to backend
-        sendWaypointsToBackend();
-
         updateWaypointList();
         drawMap();
     }
@@ -803,39 +788,9 @@ function navigateToWaypoint(index) {
     alert('Navigation to "' + wp.name + '" would be implemented here.\nPosition: (' + wp.x.toFixed(2) + ', ' + wp.y.toFixed(2) + ')');
 }
 
-function sendWaypointsToBackend() {
-    // Send current waypoints array to backend via ROS topic
-    console.log('[DEBUG] sendWaypointsToBackend called, currentWaypoints:', currentWaypoints);
-
-    if (!ros || !ros.isConnected) {
-        addLog('⚠️ Cannot send waypoints: ROS not connected');
-        console.error('[ERROR] ROS not connected');
-        return;
-    }
-
-    if (currentWaypoints.length === 0) {
-        addLog('ℹ️ No waypoints to send (empty list)');
-        console.log('[DEBUG] No waypoints to send');
-        return;
-    }
-
-    var waypointsTopic = new ROSLIB.Topic({
-        ros: ros,
-        name: '/set_waypoints_data',
-        messageType: 'std_msgs/msg/String'
-    });
-
-    var waypointsJSON = JSON.stringify(currentWaypoints);
-    console.log('[DEBUG] Sending waypoints JSON:', waypointsJSON);
-
-    var waypointsMsg = new ROSLIB.Message({
-        data: waypointsJSON
-    });
-
-    waypointsTopic.publish(waypointsMsg);
-    addLog('📤 Sent ' + currentWaypoints.length + ' waypoints to backend');
-    console.log('[SUCCESS] Published ' + currentWaypoints.length + ' waypoints to /set_waypoints_data');
-}
+// NOTE: sendWaypointsToBackend() function removed!
+// Waypoints are now sent directly in the SaveMap service request.
+// No more race conditions or timeouts needed!
 
 // ============================================
 // DRAW WAYPOINTS ON MAP
@@ -921,51 +876,38 @@ function loadAvailableMaps() {
     if (!listMapsService) {
         listMapsService = new ROSLIB.Service({
             ros: ros,
-            name: '/list_available_maps',
-            serviceType: 'std_srvs/srv/Trigger'
+            name: '/list_maps',
+            serviceType: 'diffdrive_description/srv/ListMaps'
         });
     }
 
-    // Subscribe to maps list topic
-    var mapsListTopic = new ROSLIB.Topic({
-        ros: ros,
-        name: '/available_maps_list',
-        messageType: 'std_msgs/msg/String'
-    });
-
-    // Set up one-time subscriber
-    mapsListTopic.subscribe(function(message) {
-        try {
-            var database = JSON.parse(message.data);
-            availableMaps = database.maps || [];
-
-            // Populate dropdown
-            var selector = document.getElementById('map-selector');
-            selector.innerHTML = '<option value="">-- Choose a map --</option>';
-
-            availableMaps.forEach(function(map) {
-                var option = document.createElement('option');
-                option.value = map.name;
-                option.textContent = map.name + ' (' + map.created_date.substring(0, 10) + ')';
-                option.dataset.path = map.path + '/' + map.yaml_file;
-                selector.appendChild(option);
-            });
-
-            addLog('✅ Loaded ' + availableMaps.length + ' maps');
-            console.log('[SUCCESS] Loaded maps:', availableMaps);
-
-            // Unsubscribe after receiving
-            mapsListTopic.unsubscribe();
-        } catch (e) {
-            addLog('❌ Failed to parse maps list: ' + e.message);
-            console.error('[ERROR] Failed to parse maps:', e);
-        }
-    });
-
-    // Call service to trigger map list publication
+    // Call service - response contains maps_json directly!
     var request = new ROSLIB.ServiceRequest({});
     listMapsService.callService(request, function(result) {
-        if (!result.success) {
+        if (result.success) {
+            try {
+                var database = JSON.parse(result.maps_json);
+                availableMaps = database.maps || [];
+
+                // Populate dropdown
+                var selector = document.getElementById('map-selector');
+                selector.innerHTML = '<option value="">-- Choose a map --</option>';
+
+                availableMaps.forEach(function(map) {
+                    var option = document.createElement('option');
+                    option.value = map.name;
+                    option.textContent = map.name + ' (' + map.created_date.substring(0, 10) + ')';
+                    option.dataset.path = map.path + '/' + map.yaml_file;
+                    selector.appendChild(option);
+                });
+
+                addLog('✅ Loaded ' + availableMaps.length + ' maps');
+                console.log('[SUCCESS] Loaded maps:', availableMaps);
+            } catch (e) {
+                addLog('❌ Failed to parse maps list: ' + e.message);
+                console.error('[ERROR] Failed to parse maps:', e);
+            }
+        } else {
             addLog('❌ ' + result.message);
             alert(result.message);
         }
@@ -992,61 +934,43 @@ function loadSelectedMapWaypoints() {
     console.log('[DEBUG] Requesting waypoints for map:', selectedMapName);
     addLog('📍 Loading waypoints for map: ' + selectedMapName);
 
-    // Subscribe to waypoints topic FIRST
-    var waypointsTopic = new ROSLIB.Topic({
+    // Create service client
+    var getWaypointsService = new ROSLIB.Service({
         ros: ros,
-        name: '/map_waypoints',
-        messageType: 'std_msgs/msg/String'
+        name: '/get_map_waypoints',
+        serviceType: 'diffdrive_description/srv/GetMapWaypoints'
     });
 
-    // Set up timeout in case no response
-    var timeoutId = setTimeout(function() {
-        addLog('⚠️ No response after 5 seconds. Backend may not be running.');
-        console.warn('[WARN] Waypoint request timed out');
-        waypointsTopic.unsubscribe();
-    }, 5000);
+    // Prepare service request
+    var request = new ROSLIB.ServiceRequest({
+        map_name: selectedMapName
+    });
 
-    // Set up subscriber
-    waypointsTopic.subscribe(function(message) {
-        clearTimeout(timeoutId); // Cancel timeout
+    // Call service - response contains waypoints_json directly!
+    getWaypointsService.callService(request, function(result) {
+        if (result.success) {
+            try {
+                var waypointsData = JSON.parse(result.waypoints_json);
+                loadedMapWaypoints = waypointsData.waypoints || [];
 
-        console.log('[DEBUG] Received waypoint data:', message.data);
+                addLog('✅ Loaded ' + loadedMapWaypoints.length + ' waypoints from map');
+                console.log('[SUCCESS] Loaded waypoints:', loadedMapWaypoints);
 
-        try {
-            var waypointsData = JSON.parse(message.data);
-            loadedMapWaypoints = waypointsData.waypoints || [];
-
-            addLog('✅ Loaded ' + loadedMapWaypoints.length + ' waypoints from map');
-            console.log('[SUCCESS] Loaded waypoints:', loadedMapWaypoints);
-
-            // Display waypoints in the list
-            displayLoadedWaypoints();
-
-            // Unsubscribe after receiving
-            waypointsTopic.unsubscribe();
-        } catch (e) {
-            addLog('❌ Failed to parse waypoints: ' + e.message);
-            console.error('[ERROR] Failed to parse waypoints:', e);
-            console.error('[ERROR] Raw data:', message.data);
-            waypointsTopic.unsubscribe();
+                // Display waypoints in the list
+                displayLoadedWaypoints();
+            } catch (e) {
+                addLog('❌ Failed to parse waypoints: ' + e.message);
+                console.error('[ERROR] Failed to parse waypoints:', e);
+                console.error('[ERROR] Raw data:', result.waypoints_json);
+            }
+        } else {
+            addLog('❌ ' + result.message);
+            console.error('[ERROR] Service call failed:', result.message);
         }
+    }, function(error) {
+        addLog('❌ Failed to call get waypoints service: ' + error);
+        console.error('[ERROR] Service call failed:', error);
     });
-
-    // Wait for subscription to be established, then publish request
-    setTimeout(function() {
-        var requestTopic = new ROSLIB.Topic({
-            ros: ros,
-            name: '/request_map_waypoints',
-            messageType: 'std_msgs/msg/String'
-        });
-
-        var requestMsg = new ROSLIB.Message({
-            data: selectedMapName
-        });
-
-        requestTopic.publish(requestMsg);
-        console.log('[DEBUG] Published waypoint request for:', selectedMapName);
-    }, 500); // Wait 500ms for subscription to establish
 }
 
 function displayLoadedWaypoints() {

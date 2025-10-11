@@ -7,6 +7,14 @@ endif()
 
 # find dependencies
 find_package(ament_cmake REQUIRED)
+find_package(rosidl_default_generators REQUIRED)
+
+# Generate custom service interfaces
+rosidl_generate_interfaces(${PROJECT_NAME}
+  "srv/SaveMap.srv"
+  "srv/GetMapWaypoints.srv"
+  "srv/ListMaps.srv"
+)
 
 # Install directories (urdf, launch, rviz, config, web_interface, maps)
 install(
@@ -31,5 +39,8 @@ install(
     scripts/print_access_info.py
   DESTINATION lib/${PROJECT_NAME}
 )
+
+# Export dependencies for service interfaces
+ament_export_dependencies(rosidl_default_runtime)
 
 ament_package()

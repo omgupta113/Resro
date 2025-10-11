@@ -1,0 +1,10 @@
+# Service to save current map with optional custom name and waypoints
+# Request
+string map_name           # Custom name (empty string for auto-generated timestamp name)
+string waypoints_json     # JSON string array of waypoints (empty string for default waypoint only)
+---
+# Response
+bool success
+string message
+string saved_map_name     # Name of the saved map
+string saved_map_path     # Full path to saved map directory
