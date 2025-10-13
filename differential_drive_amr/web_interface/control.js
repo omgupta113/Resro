@@ -116,6 +116,23 @@ function updateStatusIndicators(status) {
             }
         }
     });
+
+    // Show/hide AMCL re-initialization section based on localization status
+    var amclReinitSection = document.getElementById('amcl-reinit-section');
+    if (amclReinitSection) {
+        if (status['localization']) {
+            // Localization is running - show the re-init section
+            // Only update if it was previously hidden (avoid spam logging)
+            if (amclReinitSection.style.display === 'none') {
+                amclReinitSection.style.display = 'block';
+                // Populate the reinit waypoint selector with current map's waypoints
+                updateReinitWaypointSelector();
+            }
+        } else {
+            // Localization stopped - hide the re-init section
+            amclReinitSection.style.display = 'none';
+        }
+    }
 }
 
 // Start subsystem
@@ -193,21 +210,50 @@ function initializeMapViewer() {
 
     addLog('✅ Map canvas created');
 
-    // Subscribe to map topic
-    var mapListener = new ROSLIB.Topic({
-        ros: ros,
-        name: '/map',
-        messageType: 'nav_msgs/msg/OccupancyGrid'
-    });
+    // Subscribe to map topic with QoS compatible with both SLAM and localization
+    // Try with transient_local first (for localization), fallback to default (for SLAM)
 
-    mapListener.subscribe(function(message) {
-        mapData = message;
-        addLog('🗺️ Map received: ' + message.info.width + 'x' + message.info.height + ' (resolution: ' + message.info.resolution + 'm)');
-        console.log('Map data:', message);
-        drawMap();
-    });
+    function subscribeToMap(useTransientLocal) {
+        try {
+            var mapListenerConfig = {
+                ros: ros,
+                name: '/map',
+                messageType: 'nav_msgs/msg/OccupancyGrid'
+            };
 
-    addLog('📡 Subscribing to /map topic...');
+            // Add QoS only if requested and supported
+            if (useTransientLocal && typeof ROSLIB.Topic.prototype.advertise !== 'undefined') {
+                mapListenerConfig.qos = {
+                    durability: 'transient_local',
+                    reliability: 'reliable',
+                    depth: 10
+                };
+                addLog('📡 Subscribing to /map topic (QoS: transient_local)...');
+            } else {
+                addLog('📡 Subscribing to /map topic (default QoS)...');
+            }
+
+            var mapListener = new ROSLIB.Topic(mapListenerConfig);
+
+            mapListener.subscribe(function(message) {
+                mapData = message;
+                addLog('🗺️ Map received: ' + message.info.width + 'x' + message.info.height + ' (resolution: ' + message.info.resolution + 'm)');
+                console.log('Map data:', message);
+                drawMap();
+            });
+
+            return true;
+        } catch (error) {
+            console.error('Failed to subscribe with ' + (useTransientLocal ? 'transient_local' : 'default') + ' QoS:', error);
+            return false;
+        }
+    }
+
+    // Try transient_local first (for localization), fallback to default (for SLAM)
+    if (!subscribeToMap(true)) {
+        addLog('⚠️ Falling back to default QoS...');
+        subscribeToMap(false);
+    }
 
     // Subscribe to robot pose from AMCL (localization mode)
     var amclPoseListener = new ROSLIB.Topic({
@@ -394,6 +440,11 @@ function drawMap() {
         drawRobot(robotPose, origin, resolution, scale, offsetX, offsetY, width, height);
     } else {
         console.log('No robot pose available yet');
+    }
+
+    // Draw waypoints if available
+    if (currentWaypoints.length > 0) {
+        drawWaypoints(width, height, resolution, origin, scale, offsetX, offsetY);
     }
 }
 
@@ -796,32 +847,8 @@ function navigateToWaypoint(index) {
 // DRAW WAYPOINTS ON MAP
 // ============================================
 
-// Modify existing drawMap function to also draw waypoints
-var originalDrawMap = drawMap;
-drawMap = function() {
-    // Call original function
-    originalDrawMap();
-
-    // Draw waypoints if available
-    if (currentWaypoints.length > 0 && mapData) {
-        drawWaypoints();
-    }
-};
-
-function drawWaypoints() {
-    if (!mapData || !mapCanvas || currentWaypoints.length === 0) return;
-
-    var width = mapData.info.width;
-    var height = mapData.info.height;
-    var resolution = mapData.info.resolution;
-    var origin = mapData.info.origin;
-
-    var scaleX = mapCanvas.width / width;
-    var scaleY = mapCanvas.height / height;
-    var scale = Math.min(scaleX, scaleY);
-
-    var offsetX = (mapCanvas.width - width * scale) / 2;
-    var offsetY = (mapCanvas.height - height * scale) / 2;
+function drawWaypoints(width, height, resolution, origin, scale, offsetX, offsetY) {
+    if (!mapContext || currentWaypoints.length === 0) return;
 
     currentWaypoints.forEach(function(wp) {
         // Convert world coordinates to canvas coordinates
@@ -862,6 +889,7 @@ function drawWaypoints() {
 let availableMaps = [];
 let listMapsService = null;
 let loadedMapWaypoints = [];
+let initAmclTopic = null;
 
 function loadAvailableMaps() {
     console.log('[DEBUG] Loading available maps...');
@@ -917,12 +945,25 @@ function loadAvailableMaps() {
     });
 }
 
+function onMapSelected() {
+    var selector = document.getElementById('map-selector');
+    var selectedMapName = selector.value;
+
+    if (!selectedMapName) {
+        document.getElementById('initial-pose-section').style.display = 'none';
+        return;
+    }
+
+    // Auto-load waypoints when map is selected
+    loadSelectedMapWaypoints();
+}
+
 function loadSelectedMapWaypoints() {
     var selector = document.getElementById('map-selector');
     var selectedMapName = selector.value;
 
     if (!selectedMapName) {
-        alert('Please select a map first');
+        addLog('⚠️ No map selected');
         return;
     }
 
@@ -956,8 +997,11 @@ function loadSelectedMapWaypoints() {
                 addLog('✅ Loaded ' + loadedMapWaypoints.length + ' waypoints from map');
                 console.log('[SUCCESS] Loaded waypoints:', loadedMapWaypoints);
 
-                // Display waypoints in the list
-                displayLoadedWaypoints();
+                // Populate waypoint selector for initial pose
+                populateWaypointSelector();
+
+                // Display waypoints in the list (optional)
+                // displayLoadedWaypoints();
             } catch (e) {
                 addLog('❌ Failed to parse waypoints: ' + e.message);
                 console.error('[ERROR] Failed to parse waypoints:', e);
@@ -971,6 +1015,41 @@ function loadSelectedMapWaypoints() {
         addLog('❌ Failed to call get waypoints service: ' + error);
         console.error('[ERROR] Service call failed:', error);
     });
+}
+
+function populateWaypointSelector() {
+    var waypointSelector = document.getElementById('waypoint-selector');
+
+    // Check if element exists (may not exist in older HTML versions)
+    if (!waypointSelector) {
+        console.warn('waypoint-selector element not found in HTML');
+        addLog('⚠️ Waypoint selector not available (update index.html)');
+        return;
+    }
+
+    waypointSelector.innerHTML = '<option value="">-- Let AMCL localize (default) --</option>';
+
+    if (loadedMapWaypoints.length > 0) {
+        loadedMapWaypoints.forEach(function(wp) {
+            var option = document.createElement('option');
+            option.value = wp.id;
+            option.textContent = wp.name + ' (' + wp.x.toFixed(2) + ', ' + wp.y.toFixed(2) + ')';
+            waypointSelector.appendChild(option);
+        });
+
+        // Show the initial pose section
+        var initialPoseSection = document.getElementById('initial-pose-section');
+        if (initialPoseSection) {
+            initialPoseSection.style.display = 'block';
+        }
+        addLog('📌 ' + loadedMapWaypoints.length + ' waypoints available for initial pose');
+    } else {
+        var initialPoseSection = document.getElementById('initial-pose-section');
+        if (initialPoseSection) {
+            initialPoseSection.style.display = 'none';
+        }
+        addLog('ℹ️ No waypoints in this map - AMCL will localize from scratch');
+    }
 }
 
 function displayLoadedWaypoints() {
@@ -1029,25 +1108,78 @@ function startLocalizationWithMap() {
     console.log('[DEBUG] Starting localization with map:', mapPath);
     addLog('🗺️ Starting localization with map: ' + selectedMapName);
 
-    // Publish selected map to backend
-    var mapSelectionTopic = new ROSLIB.Topic({
-        ros: ros,
-        name: '/selected_map_for_localization',
-        messageType: 'std_msgs/msg/String'
-    });
+    // IMPORTANT: Stop SLAM first if it's running (prevents conflicts)
+    addLog('⚠️ Stopping SLAM (if running) to prevent /map topic conflicts...');
+    stopSubsystem('slam');
 
-    var mapMsg = new ROSLIB.Message({
-        data: mapPath
-    });
-
-    mapSelectionTopic.publish(mapMsg);
-    console.log('[SUCCESS] Published selected map path:', mapPath);
-
-    // Wait a moment for backend to receive map selection
+    // Wait for SLAM to stop
     setTimeout(function() {
-        // Start localization
-        startSubsystem('localization');
-    }, 200);
+        // Publish selected map to backend
+        var mapSelectionTopic = new ROSLIB.Topic({
+            ros: ros,
+            name: '/selected_map_for_localization',
+            messageType: 'std_msgs/msg/String'
+        });
+
+        var mapMsg = new ROSLIB.Message({
+            data: mapPath
+        });
+
+        mapSelectionTopic.publish(mapMsg);
+        console.log('[SUCCESS] Published selected map path:', mapPath);
+
+        // Check if an initial pose waypoint is selected
+        var waypointSelector = document.getElementById('waypoint-selector');
+        var selectedWaypointId = waypointSelector ? waypointSelector.value : '';
+
+        // Wait a moment for backend to receive map selection
+        setTimeout(function() {
+            // Start localization
+            addLog('🚀 Starting localization subsystem...');
+            startSubsystem('localization');
+
+            // If a waypoint is selected, initialize AMCL with it after a delay
+            if (selectedWaypointId) {
+                addLog('📍 Initializing AMCL with waypoint: ' + selectedWaypointId);
+                setTimeout(function() {
+                    initializeAmclWithWaypoint(selectedMapName, selectedWaypointId);
+                }, 5000);  // Wait 5 seconds for AMCL to start
+            } else {
+                addLog('ℹ️ AMCL will localize from scratch (no initial pose specified)');
+            }
+        }, 500);
+    }, 2000);  // Wait 2 seconds for SLAM to stop
+}
+
+function initializeAmclWithWaypoint(mapName, waypointId) {
+    if (!ros || !ros.isConnected) {
+        addLog('❌ Cannot initialize AMCL: ROS not connected');
+        return;
+    }
+
+    // Create topic if not exists
+    if (!initAmclTopic) {
+        initAmclTopic = new ROSLIB.Topic({
+            ros: ros,
+            name: '/initialize_amcl_with_waypoint',
+            messageType: 'std_msgs/msg/String'
+        });
+    }
+
+    // Create initialization request
+    var initData = {
+        map_name: mapName,
+        waypoint_id: waypointId
+    };
+
+    var msg = new ROSLIB.Message({
+        data: JSON.stringify(initData)
+    });
+
+    // Publish initialization request
+    initAmclTopic.publish(msg);
+    console.log('[SUCCESS] Published AMCL initialization request:', initData);
+    addLog('✅ AMCL initialization request sent for waypoint: ' + waypointId);
 }
 
 // Auto-load maps when connected
@@ -1062,3 +1194,86 @@ connectROS = function() {
         }
     }, 1000);
 };
+
+// ============================================
+// AMCL RE-INITIALIZATION (AFTER LOCALIZATION STARTED)
+// ============================================
+
+function updateReinitWaypointSelector() {
+    var reinitSelector = document.getElementById('reinit-waypoint-selector');
+
+    if (!reinitSelector) {
+        console.warn('reinit-waypoint-selector element not found');
+        return;
+    }
+
+    // Clear existing options
+    reinitSelector.innerHTML = '<option value="">-- Select a waypoint --</option>';
+
+    // Populate with loaded waypoints from current map
+    if (loadedMapWaypoints.length > 0) {
+        loadedMapWaypoints.forEach(function(wp) {
+            var option = document.createElement('option');
+            option.value = wp.id;
+            option.textContent = wp.name + ' (' + wp.x.toFixed(2) + ', ' + wp.y.toFixed(2) + ')';
+            reinitSelector.appendChild(option);
+        });
+        addLog('📌 ' + loadedMapWaypoints.length + ' waypoints available for AMCL re-initialization');
+    } else {
+        addLog('⚠️ No waypoints available for AMCL initialization');
+    }
+}
+
+function reinitializeAmcl() {
+    var reinitSelector = document.getElementById('reinit-waypoint-selector');
+    var selectedWaypointId = reinitSelector ? reinitSelector.value : '';
+
+    if (!selectedWaypointId) {
+        alert('Please select a waypoint first!');
+        addLog('❌ No waypoint selected for AMCL re-initialization');
+        return;
+    }
+
+    if (!ros || !ros.isConnected) {
+        alert('ROS not connected!');
+        addLog('❌ Cannot re-initialize AMCL: ROS not connected');
+        return;
+    }
+
+    // Get the currently selected map name
+    var mapSelector = document.getElementById('map-selector');
+    var selectedMapName = mapSelector ? mapSelector.value : '';
+
+    if (!selectedMapName) {
+        alert('No map selected! Please select a map first.');
+        addLog('❌ Cannot re-initialize AMCL: No map selected');
+        return;
+    }
+
+    // Find the waypoint details
+    var selectedWaypoint = null;
+    for (var i = 0; i < loadedMapWaypoints.length; i++) {
+        if (loadedMapWaypoints[i].id === selectedWaypointId) {
+            selectedWaypoint = loadedMapWaypoints[i];
+            break;
+        }
+    }
+
+    if (!selectedWaypoint) {
+        alert('Waypoint not found!');
+        addLog('❌ Waypoint ' + selectedWaypointId + ' not found in loaded waypoints');
+        return;
+    }
+
+    addLog('🎯 Re-initializing AMCL with waypoint: ' + selectedWaypoint.name);
+    addLog('📍 Position: X=' + selectedWaypoint.x.toFixed(2) + ', Y=' + selectedWaypoint.y.toFixed(2) + ', Yaw=' + selectedWaypoint.yaw.toFixed(2));
+
+    // Call the initialization function
+    initializeAmclWithWaypoint(selectedMapName, selectedWaypointId);
+
+    // Show confirmation
+    alert('AMCL re-initialized with waypoint: ' + selectedWaypoint.name + '\n\n' +
+          'Position: (' + selectedWaypoint.x.toFixed(2) + ', ' + selectedWaypoint.y.toFixed(2) + ')\n' +
+          'Orientation: ' + (selectedWaypoint.yaw * 180 / Math.PI).toFixed(1) + '°\n\n' +
+          'The robot should now localize at this position.');
+}

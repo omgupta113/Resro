@@ -78,6 +78,18 @@ def generate_launch_description():
         }]
     )
 
+    # 3c. AMCL Initializer Node
+    # Initializes AMCL with waypoint poses
+    amcl_initializer_node = Node(
+        package='diffdrive_description',
+        executable='amcl_initializer.py',
+        name='amcl_initializer',
+        output='screen',
+        parameters=[{
+            'use_sim_time': use_sim_time
+        }]
+    )
+
     # 4. HTTP Server for Web Interface
     # Serves the web dashboard on local network
     web_interface_path = os.path.join(pkg_share, 'web_interface')
@@ -115,6 +127,7 @@ def generate_launch_description():
         robot_state_publisher,
         robot_manager_node,
         map_saver_node,
+        amcl_initializer_node,
         web_server,
         print_access_info,
     ])

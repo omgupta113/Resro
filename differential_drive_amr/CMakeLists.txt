@@ -37,6 +37,7 @@ install(
     scripts/robot_control_manager.py
     scripts/map_saver_service.py
     scripts/print_access_info.py
+    scripts/amcl_initializer.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

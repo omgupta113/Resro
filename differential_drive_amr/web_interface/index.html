@@ -264,15 +264,37 @@
                 </h2>
                 <div style="margin-bottom: 10px;">
                     <label for="map-selector" style="display: block; margin-bottom: 5px; font-weight: bold;">Select Map:</label>
-                    <select id="map-selector" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px;">
+                    <select id="map-selector" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px;" onchange="onMapSelected()">
                         <option value="">-- Choose a map --</option>
                     </select>
                     <button onclick="loadAvailableMaps()" style="margin-top: 5px; padding: 5px 10px; background: #17a2b8; color: white; border: none; border-radius: 4px; cursor: pointer;">🔄 Refresh Maps</button>
-                    <button onclick="loadSelectedMapWaypoints()" style="margin-top: 5px; padding: 5px 10px; background: #6c757d; color: white; border: none; border-radius: 4px; cursor: pointer;">📍 Load Waypoints</button>
+                </div>
+                <div id="initial-pose-section" style="margin-bottom: 10px; display: none;">
+                    <label for="waypoint-selector" style="display: block; margin-bottom: 5px; font-weight: bold;">Initial Pose (Optional):</label>
+                    <select id="waypoint-selector" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px;">
+                        <option value="">-- Let AMCL localize (default) --</option>
+                    </select>
+                    <div style="background: #d1ecf1; padding: 8px; border-radius: 4px; font-size: 11px; color: #0c5460; margin-top: 5px;">
+                        💡 Select a waypoint to initialize AMCL at a known position
+                    </div>
                 </div>
                 <div class="button-group">
                     <button class="btn-start" onclick="startLocalizationWithMap()">Start Localization</button>
                     <button class="btn-stop" onclick="stopSubsystem('localization')">Stop</button>
+                </div>
+                <!-- AMCL Re-initialization Section (shown when localization is running) -->
+                <div id="amcl-reinit-section" style="margin-top: 15px; display: none; background: #fff3cd; padding: 12px; border-radius: 6px; border: 2px solid #ffc107;">
+                    <h3 style="margin: 0 0 10px 0; font-size: 14px; color: #856404;">🎯 Re-initialize AMCL Pose</h3>
+                    <label for="reinit-waypoint-selector" style="display: block; margin-bottom: 5px; font-weight: bold; font-size: 12px;">Select Waypoint:</label>
+                    <select id="reinit-waypoint-selector" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 13px; margin-bottom: 8px;">
+                        <option value="">-- Select a waypoint --</option>
+                    </select>
+                    <button class="btn-start" onclick="reinitializeAmcl()" style="width: 100%; background: #ff9800; font-size: 13px;">
+                        📍 Set AMCL Pose to Waypoint
+                    </button>
+                    <div style="background: white; padding: 8px; border-radius: 4px; font-size: 11px; color: #856404; margin-top: 8px;">
+                        ℹ️ Use this to correct robot position if AMCL loses localization or you know the robot's current position
+                    </div>
                 </div>
             </div>
 
