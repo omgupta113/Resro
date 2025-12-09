@@ -308,6 +308,17 @@
                     <button class="btn-start" onclick="startSubsystem('navigation')">Start</button>
                     <button class="btn-stop" onclick="stopSubsystem('navigation')">Stop</button>
                 </div>
+                <!-- Navigation Goal Status Panel -->
+                <div id="nav-goal-status" style="margin-top: 15px; padding: 12px; border-radius: 6px; display: none; background: #e3f2fd; border: 2px solid #2196f3;">
+                    <h3 style="margin: 0 0 8px 0; font-size: 14px; color: #1565c0;">🎯 Current Navigation Goal</h3>
+                    <div id="nav-goal-info" style="font-size: 12px; color: #424242; margin-bottom: 8px;">
+                        <strong>Target:</strong> <span id="nav-target-name">-</span><br>
+                        <strong>Status:</strong> <span id="nav-goal-status-text">-</span>
+                    </div>
+                    <button class="btn-stop" onclick="cancelNavigation()" style="width: 100%; font-size: 13px;">
+                        🛑 Cancel Navigation
+                    </button>
+                </div>
             </div>
         </div>
 

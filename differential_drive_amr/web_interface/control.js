@@ -27,6 +27,11 @@ let waypointMode = false;
 let currentWaypoints = [];
 let waypointClickHandler = null;
 
+// Navigation action client
+let navActionClient = null;
+let currentNavGoal = null;
+let navigationStatus = 'idle'; // idle, navigating, succeeded, failed, cancelled
+
 // Connect to ROS
 function connectROS() {
     const url = document.getElementById('rosbridge-url').value;
@@ -50,6 +55,7 @@ function connectROS() {
         initializeServices();
         subscribeToStatus();
         initializeMapViewer();
+        initializeNavigationClient();
     });
 
     ros.on('error', function(error) {
@@ -833,10 +839,7 @@ function deleteWaypoint(index) {
 function navigateToWaypoint(index) {
     var wp = currentWaypoints[index];
     addLog('🎯 Navigating to waypoint: ' + wp.name);
-
-    // TODO: Send navigation goal to Nav2
-    // This would use a goal pose publisher or action client
-    alert('Navigation to "' + wp.name + '" would be implemented here.\nPosition: (' + wp.x.toFixed(2) + ', ' + wp.y.toFixed(2) + ')');
+    sendNavigationGoal(wp);
 }
 
 // NOTE: sendWaypointsToBackend() function removed!
@@ -1000,8 +1003,8 @@ function loadSelectedMapWaypoints() {
                 // Populate waypoint selector for initial pose
                 populateWaypointSelector();
 
-                // Display waypoints in the list (optional)
-                // displayLoadedWaypoints();
+                // Display waypoints in the list with navigation buttons
+                displayLoadedWaypoints();
             } catch (e) {
                 addLog('❌ Failed to parse waypoints: ' + e.message);
                 console.error('[ERROR] Failed to parse waypoints:', e);
@@ -1088,9 +1091,7 @@ function displayLoadedWaypoints() {
 function navigateToLoadedWaypoint(index) {
     var wp = loadedMapWaypoints[index];
     addLog('🎯 Navigating to loaded waypoint: ' + wp.name);
-
-    // TODO: Implement Nav2 action client
-    alert('Navigation to "' + wp.name + '" would be implemented here.\nPosition: (' + wp.x.toFixed(2) + ', ' + wp.y.toFixed(2) + ')');
+    sendNavigationGoal(wp);
 }
 
 function startLocalizationWithMap() {
@@ -1276,4 +1277,282 @@ function reinitializeAmcl() {
           'Position: (' + selectedWaypoint.x.toFixed(2) + ', ' + selectedWaypoint.y.toFixed(2) + ')\n' +
           'Orientation: ' + (selectedWaypoint.yaw * 180 / Math.PI).toFixed(1) + '°\n\n' +
           'The robot should now localize at this position.');
+}
+
+// ============================================
+// NAV2 NAVIGATION GOAL ACTION CLIENT
+// ============================================
+
+function initializeNavigationClient() {
+    if (!ros || !ros.isConnected) {
+        addLog('❌ Cannot initialize navigation client: ROS not connected');
+        return;
+    }
+
+    // Create Nav2 action client for NavigateToPose
+    navActionClient = new ROSLIB.ActionClient({
+        ros: ros,
+        serverName: '/navigate_to_pose',
+        actionName: 'nav2_msgs/action/NavigateToPose'
+    });
+
+    addLog('✅ Navigation action client initialized');
+    console.log('[NAV] Action client created for /navigate_to_pose');
+}
+
+function sendNavigationGoal(waypoint) {
+    if (!ros || !ros.isConnected) {
+        addLog('❌ Cannot send goal: ROS not connected');
+        alert('Please connect to ROS first!');
+        return;
+    }
+
+    if (!navActionClient) {
+        addLog('❌ Navigation client not initialized');
+        alert('Navigation client not ready. Try reconnecting.');
+        initializeNavigationClient();
+        return;
+    }
+
+    // Check if navigation subsystem is running
+    // (We can't directly check, but we log a warning)
+    addLog('📤 Sending navigation goal to: ' + waypoint.name);
+    console.log('[NAV] Sending goal:', waypoint);
+
+    // Convert yaw to quaternion
+    var quaternion = yawToQuaternion(waypoint.yaw);
+
+    // Create goal message
+    var goalMessage = {
+        pose: {
+            header: {
+                frame_id: 'map',
+                stamp: {
+                    sec: 0,
+                    nanosec: 0
+                }
+            },
+            pose: {
+                position: {
+                    x: waypoint.x,
+                    y: waypoint.y,
+                    z: waypoint.z || 0.0
+                },
+                orientation: quaternion
+            }
+        }
+    };
+
+    // Create goal
+    currentNavGoal = new ROSLIB.Goal({
+        actionClient: navActionClient,
+        goalMessage: goalMessage
+    });
+
+    // Store waypoint name for UI updates
+    currentNavGoal.waypointName = waypoint.name;
+
+    // Set up callbacks
+    currentNavGoal.on('feedback', function(feedback) {
+        handleNavigationFeedback(feedback);
+    });
+
+    currentNavGoal.on('result', function(result) {
+        handleNavigationResult(result);
+    });
+
+    currentNavGoal.on('status', function(status) {
+        handleNavigationStatus(status);
+    });
+
+    // Send the goal
+    navigationStatus = 'navigating';
+    currentNavGoal.send();
+
+    addLog('🚀 Navigation goal sent to Nav2!');
+    addLog('📍 Target: ' + waypoint.name + ' at (' + waypoint.x.toFixed(2) + ', ' + waypoint.y.toFixed(2) + ')');
+
+    // Update UI
+    updateNavigationUI();
+}
+
+function handleNavigationFeedback(feedback) {
+    // Feedback contains current pose, distance remaining, etc.
+    console.log('[NAV] Feedback:', feedback);
+
+    if (feedback.distance_remaining !== undefined) {
+        var distance = feedback.distance_remaining.toFixed(2);
+        addLog('🤖 Distance remaining: ' + distance + 'm');
+    }
+
+    // You can add more feedback handling here
+    // e.g., estimated time remaining, current speed, etc.
+}
+
+function handleNavigationResult(result) {
+    console.log('[NAV] Result received:', result);
+
+    // Nav2 doesn't return much in result, status tells us more
+    var waypointName = currentNavGoal ? currentNavGoal.waypointName : 'unknown';
+    addLog('🏁 Navigation completed for: ' + waypointName);
+}
+
+function handleNavigationStatus(status) {
+    console.log('[NAV] Status update:', status);
+
+    var waypointName = currentNavGoal ? currentNavGoal.waypointName : 'unknown';
+
+    // Status codes from actionlib:
+    // 0 = PENDING
+    // 1 = ACTIVE
+    // 2 = PREEMPTED (cancelled)
+    // 3 = SUCCEEDED
+    // 4 = ABORTED
+    // 5 = REJECTED
+    // 6 = PREEMPTING
+    // 7 = RECALLING
+    // 8 = RECALLED
+
+    if (status.status === 3) {
+        // SUCCESS
+        navigationStatus = 'succeeded';
+        addLog('✅ Successfully reached waypoint: ' + waypointName);
+        alert('✅ Navigation Successful!\n\nRobot reached: ' + waypointName);
+        currentNavGoal = null;
+    } else if (status.status === 4) {
+        // ABORTED
+        navigationStatus = 'failed';
+        addLog('❌ Navigation failed to reach: ' + waypointName);
+        alert('❌ Navigation Failed!\n\nCould not reach: ' + waypointName + '\n\nCheck for obstacles or localization issues.');
+        currentNavGoal = null;
+    } else if (status.status === 2) {
+        // CANCELLED
+        navigationStatus = 'cancelled';
+        addLog('⚠️ Navigation cancelled for: ' + waypointName);
+        alert('⚠️ Navigation Cancelled\n\nGoal to ' + waypointName + ' was cancelled.');
+        currentNavGoal = null;
+    } else if (status.status === 5) {
+        // REJECTED
+        navigationStatus = 'failed';
+        addLog('❌ Navigation goal rejected: ' + waypointName);
+        alert('❌ Goal Rejected!\n\nNav2 rejected the goal to: ' + waypointName + '\n\nEnsure navigation stack is running.');
+        currentNavGoal = null;
+    } else if (status.status === 1) {
+        // ACTIVE
+        navigationStatus = 'navigating';
+        addLog('🤖 Robot is navigating to: ' + waypointName);
+    }
+
+    updateNavigationUI();
+}
+
+function cancelNavigation() {
+    if (!currentNavGoal) {
+        addLog('⚠️ No active navigation goal to cancel');
+        alert('No active navigation goal');
+        return;
+    }
+
+    addLog('🛑 Cancelling current navigation goal...');
+    currentNavGoal.cancel();
+    navigationStatus = 'cancelled';
+    updateNavigationUI();
+}
+
+function updateNavigationUI() {
+    // Update UI elements based on navigation status
+    var statusPanel = document.getElementById('nav-goal-status');
+    var targetNameSpan = document.getElementById('nav-target-name');
+    var statusTextSpan = document.getElementById('nav-goal-status-text');
+
+    if (!statusPanel || !targetNameSpan || !statusTextSpan) {
+        console.warn('[NAV UI] Status panel elements not found');
+        return;
+    }
+
+    var statusText = '';
+    var statusColor = '';
+    var backgroundColor = '';
+
+    switch(navigationStatus) {
+        case 'navigating':
+            statusText = '🤖 Navigating...';
+            statusColor = '#1565c0';
+            backgroundColor = '#e3f2fd';
+            statusPanel.style.borderColor = '#2196f3';
+            statusPanel.style.display = 'block';
+            break;
+        case 'succeeded':
+            statusText = '✅ Succeeded!';
+            statusColor = '#2e7d32';
+            backgroundColor = '#e8f5e9';
+            statusPanel.style.borderColor = '#4caf50';
+            statusPanel.style.display = 'block';
+            // Auto-hide after 5 seconds
+            setTimeout(function() {
+                if (navigationStatus === 'succeeded') {
+                    statusPanel.style.display = 'none';
+                    navigationStatus = 'idle';
+                }
+            }, 5000);
+            break;
+        case 'failed':
+            statusText = '❌ Failed';
+            statusColor = '#c62828';
+            backgroundColor = '#ffebee';
+            statusPanel.style.borderColor = '#f44336';
+            statusPanel.style.display = 'block';
+            // Auto-hide after 5 seconds
+            setTimeout(function() {
+                if (navigationStatus === 'failed') {
+                    statusPanel.style.display = 'none';
+                    navigationStatus = 'idle';
+                }
+            }, 5000);
+            break;
+        case 'cancelled':
+            statusText = '⚠️ Cancelled';
+            statusColor = '#f57c00';
+            backgroundColor = '#fff3e0';
+            statusPanel.style.borderColor = '#ff9800';
+            statusPanel.style.display = 'block';
+            // Auto-hide after 5 seconds
+            setTimeout(function() {
+                if (navigationStatus === 'cancelled') {
+                    statusPanel.style.display = 'none';
+                    navigationStatus = 'idle';
+                }
+            }, 5000);
+            break;
+        default:
+            statusPanel.style.display = 'none';
+            return;
+    }
+
+    // Update the panel
+    statusPanel.style.backgroundColor = backgroundColor;
+    statusTextSpan.textContent = statusText;
+    statusTextSpan.style.color = statusColor;
+
+    // Update target name
+    if (currentNavGoal && currentNavGoal.waypointName) {
+        targetNameSpan.textContent = currentNavGoal.waypointName;
+    } else {
+        targetNameSpan.textContent = '-';
+    }
+
+    // Log to console for debugging
+    console.log('[NAV UI] Status:', navigationStatus, statusText);
+}
+
+function yawToQuaternion(yaw) {
+    // Convert yaw (rotation around Z-axis) to quaternion
+    // Quaternion formula: q = [cos(yaw/2), 0, 0, sin(yaw/2)]
+    var halfYaw = yaw / 2.0;
+    return {
+        x: 0.0,
+        y: 0.0,
+        z: Math.sin(halfYaw),
+        w: Math.cos(halfYaw)
+    };
 }
