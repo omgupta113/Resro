@@ -1,11 +1,14 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
     <xacro:property name="base_length" value="0.45"/>
-    <xacro:property name="base_width" value="0.45"/>
     <xacro:property name="base_height" value="0.05"/>
     <xacro:property name="wheel_radius" value="0.055"/>
     <xacro:property name="wheel_length" value="0.052"/>
+    <xacro:property name="wheel_separation" value="0.31"/>
+    <xacro:property name="base_width" value="${wheel_separation - wheel_length}"/>
     <xacro:property name="caster_radius" value="${wheel_radius / 2.0}"/>
+    <xacro:property name="wheel_axle_x" value="${-base_length / 4.0}"/>
+    <xacro:property name="lidar_offset_from_axle_x" value="0.185"/>
 
     <link name="base_footprint"/>
 
@@ -107,14 +110,14 @@
     <joint name="right_wheel_joint" type="continuous">
         <parent link="base_link"/>
         <child link="right_wheel_link"/>
-        <origin xyz="${-base_length / 4.0} ${-((base_width / 2.0) + (wheel_length/2.0))} 0" rpy="${pi/2} 0 0"/>
+        <origin xyz="${wheel_axle_x} ${-wheel_separation / 2.0} 0" rpy="${pi/2} 0 0"/>
         <axis xyz="0 0 1"/>
         <limit velocity="100" effort="100"/>
     </joint>
     <joint name="laser_joint" type="fixed">
         <parent link="base_link"/>
         <child link="laser_frame"/>
-        <origin xyz="0.0 0.0 0.2" rpy="0 0 3.14159"/>
+        <origin xyz="${wheel_axle_x + lidar_offset_from_axle_x} 0.0 0.2" rpy="0 0 3.14159"/>
         <axis xyz="0 0 0"/>
         <limit velocity="100" effort="100"/>
     </joint>
@@ -129,7 +132,7 @@
     <joint name="left_wheel_joint" type="continuous">
         <parent link="base_link"/>
         <child link="left_wheel_link"/>
-        <origin xyz="${-base_length / 4.0} ${(base_width / 2.0) + (wheel_length/2.0)} 0" rpy="-${pi/2} 0 0"/>
+        <origin xyz="${wheel_axle_x} ${wheel_separation / 2.0} 0" rpy="-${pi/2} 0 0"/>
         <axis xyz="0 0 1"/>
         <limit velocity="100" effort="100"/>
     </joint>

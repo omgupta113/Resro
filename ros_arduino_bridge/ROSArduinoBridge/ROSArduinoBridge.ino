@@ -63,10 +63,10 @@
    #define ARDUINO_ENC_COUNTER
 
    /* L298 Motor driver*/
-   //#define L298_MOTOR_DRIVER
+   #define L298_MOTOR_DRIVER
 
    /* BTS7960 Motor driver */
-   #define BTS7960_MOTOR_DRIVER
+   //#define BTS7960_MOTOR_DRIVER
 
 #endif
 
