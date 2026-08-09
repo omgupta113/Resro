@@ -135,12 +135,14 @@ controller_server:
       vx_std: 0.1
       vy_std: 0.2
       wz_std: 0.2
-      vx_max: 0.4
-      vx_min: -0.15
+      vx_max: 0.8
+      vx_min: -0.3
       vy_max: 0.5
       wz_max: 0.9
       iteration_count: 1
-      prune_distance: 1.7
+      # Must stay >= the horizon distance (time_steps * model_dt * vx_max = 2.4 m
+      # at vx_max 0.8), or the pruned path ends inside the rollouts.
+      prune_distance: 3.0
       transform_tolerance: 0.1
       temperature: 0.3
       gamma: 0.015
@@ -225,15 +227,23 @@ local_costmap:
       global_frame: odom
       robot_base_frame: base_link
       rolling_window: true
-      width: 3
-      height: 3
-      resolution: 0.05
-      robot_radius: 0.27
+      # 5 m square so the 2.4 m MPPI horizon stays inside the costmap at vx_max 0.8.
+      width: 5
+      height: 5
+      # 2.5 cm cells: inflation distance is measured cell-centre to cell-centre,
+      # so a coarse grid silently eats ~one resolution of clearance. At 0.05 a
+      # 0.4 m gap leaves only 0.15 m of free distance and nothing fits.
+      resolution: 0.025
+      # Robot is 0.362 m wide (wheel outer edges), i.e. inscribed radius 0.181.
+      # 0.17 is deliberately just under that so a 0.4 m gap stays passable:
+      # gap/2 - resolution/2 = 0.1875 > 0.17. Was 0.27 (circumscribed radius),
+      # which made anything narrower than 0.59 m a wall.
+      robot_radius: 0.17
       plugins: ["voxel_layer", "inflation_layer"]
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 1.0
-        inflation_radius: 0.40
+        cost_scaling_factor: 5.0
+        inflation_radius: 0.22
       voxel_layer:
         plugin: "nav2_costmap_2d::VoxelLayer"
         enabled: True
@@ -272,7 +282,12 @@ global_costmap:
       publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_link
-      robot_radius: 0.30
+      # The static layer forces this costmap to the saved map's resolution (0.05),
+      # which cannot resolve a 0.4 m gap with a realistic radius: the widest free
+      # cell centre is only 0.125-0.15 m from a wall cell centre. Kept permissive
+      # so the global planner will route through; the 2.5 cm local costmap above
+      # is the actual collision gate.
+      robot_radius: 0.12
       resolution: 0.05
       track_unknown_space: true
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
@@ -301,8 +316,8 @@ global_costmap:
         map_subscribe_transient_local: True
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 3.0
-        inflation_radius: 0.4
+        cost_scaling_factor: 5.0
+        inflation_radius: 0.20
       always_send_full_costmap: False  # send deltas, not the whole grid, every cycle
 
 # The yaml_filename does not need to be specified since it going to be set by defaults in launch.
@@ -390,10 +405,10 @@ velocity_smoother:
     smoothing_frequency: 20.0
     scale_velocities: False
     feedback: "OPEN_LOOP"
-    max_velocity: [0.5, 0.0, 0.9]
-    min_velocity: [-0.5, 0.0, -0.9]
-    max_accel: [0.5, 0.0, 1.2]
-    max_decel: [-0.5, 0.0, -1.2]
+    max_velocity: [1.0, 0.0, 0.9]
+    min_velocity: [-1.0, 0.0, -0.9]
+    max_accel: [1.0, 0.0, 1.2]
+    max_decel: [-1.0, 0.0, -1.2]
     odom_topic: "diff_cont/odom"
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]
