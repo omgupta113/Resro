@@ -33,8 +33,8 @@ SetPointInfo;
 SetPointInfo leftPID, rightPID;
 
 /* PID Parameters */
-int Kp = 25;
-int Kd = 12;
+int Kp = 35;
+int Kd = 22;
 int Ki = 0;
 int Ko = 50;
 
