@@ -184,7 +184,12 @@ int main(int argc, char *argv[]) {
     RCLCPP_ERROR(node->get_logger(), "%s\n", laser.DescribeError());
   }
   
-  auto laser_pub = node->create_publisher<sensor_msgs::msg::LaserScan>("scan", rclcpp::SensorDataQoS());
+  // RELIABLE (not SensorDataQoS/BEST_EFFORT): nav2 amcl subscribes to /scan with a
+  // RELIABLE profile and offers no qos_overrides for it, so a best-effort publisher
+  // delivers no scans at all. A reliable publisher stays compatible with best-effort
+  // subscribers (rviz, costmaps, slam_toolbox).
+  auto laser_pub = node->create_publisher<sensor_msgs::msg::LaserScan>(
+    "scan", rclcpp::QoS(rclcpp::KeepLast(10)).reliable());
   auto pc_pub = node->create_publisher<sensor_msgs::msg::PointCloud>("point_cloud", rclcpp::SensorDataQoS());
   
   auto stop_scan_service =

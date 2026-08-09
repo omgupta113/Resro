@@ -78,7 +78,17 @@ bt_navigator:
 
 controller_server:
   ros__parameters:
-    controller_frequency: 20.0
+    enable_stamped_cmd_vel: false
+    # MPPI seeds each rollout from the measured robot speed. The default
+    # ("odom") has no publisher on this robot, so the measured speed was
+    # pinned at 0 and MPPI could never ramp past its first accel step.
+    # Use the EKF output: it also owns the odom->base_footprint TF that the
+    # controller takes its pose from, so pose and velocity stay consistent.
+    odom_topic: "/odometry/filtered"
+    # 20.0 was aspirational - the logs showed the loop actually running at
+    # 5-9 Hz on the Pi 5, which made model_dt wrong by 2-4x. 10 Hz is
+    # achievable with the reduced batch_size/time_steps below.
+    controller_frequency: 10.0
     costmap_update_timeout: 0.30
     min_x_velocity_threshold: 0.001
     min_y_velocity_threshold: 0.5
@@ -107,28 +117,38 @@ controller_server:
       yaw_goal_tolerance: 0.25
     FollowPath:
       plugin: "nav2_mppi_controller::MPPIController"
-      time_steps: 56
-      model_dt: 0.05
-      batch_size: 2000
-      ax_max: 0.1
+      # Tuned down from the stock x86 defaults (56 x 2000) for the Pi 5's 4 cores.
+      # model_dt must stay equal to 1/controller_frequency to keep MPPI's control
+      # sequence shifting enabled.
+      time_steps: 30
+      model_dt: 0.1
+      batch_size: 500
+      # The accel limits are applied relative to the MEASURED speed, so the
+      # per-cycle velocity step is ax_max * model_dt. That step must clear the
+      # motors' static-friction deadband (~0.15 m/s), or the robot never starts
+      # moving, odom stays 0, and MPPI re-issues the same too-small command
+      # forever. 3.0 * 0.1 = 0.3 m/s first step. Same logic for az_max.
+      ax_max: 3.0
       ax_min: -3.0
       ay_max: 3.0
-      az_max: 3.5
+      az_max: 6.0
       vx_std: 0.1
       vy_std: 0.2
       wz_std: 0.2
-      vx_max: 0.1
-      vx_min: -0.35
+      vx_max: 0.4
+      vx_min: -0.15
       vy_max: 0.5
-      wz_max: 0.3
+      wz_max: 0.9
       iteration_count: 1
       prune_distance: 1.7
       transform_tolerance: 0.1
       temperature: 0.3
       gamma: 0.015
       motion_model: "DiffDrive"
-      visualize: true
-      regenerate_noises: true
+      # visualize: publishes every candidate trajectory as markers at 20 Hz over
+      # wifi - the main reason RViz stalls. Turn on only for local debugging.
+      visualize: false
+      regenerate_noises: false
       TrajectoryVisualizer:
         trajectory_step: 5
         time_step: 3
@@ -162,7 +182,10 @@ controller_server:
         cost_power: 1
         cost_weight: 3.81
         critical_cost: 300.0
-        consider_footprint: true
+        # false: the costmaps model the robot as a circle (robot_radius), not a
+        # footprint polygon. true requires a `footprint` in local_costmap and is
+        # also much slower.
+        consider_footprint: false
         collision_cost: 1000000.0
         near_goal_distance: 1.0
         trajectory_point_step: 2
@@ -214,7 +237,7 @@ local_costmap:
       voxel_layer:
         plugin: "nav2_costmap_2d::VoxelLayer"
         enabled: True
-        publish_voxel_map: True
+        publish_voxel_map: False  # debug-only PointCloud2 of the full voxel grid
         origin_z: 0.0
         z_resolution: 0.05
         z_voxels: 16
@@ -240,11 +263,7 @@ local_costmap:
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
-      keepout_filter:
-        plugin: "nav2_costmap_2d::KeepoutFilter"
-        enabled: True
-        filter_info_topic: "/costmap_filter_info"
-      always_send_full_costmap: True
+      always_send_full_costmap: False  # send deltas, not the whole grid, every cycle
 
 global_costmap:
   global_costmap:
@@ -284,18 +303,14 @@ global_costmap:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 3.0
         inflation_radius: 0.4
-      keepout_filter:
-        plugin: "nav2_costmap_2d::KeepoutFilter"
-        enabled: True
-        filter_info_topic: "/costmap_filter_info"
-      always_send_full_costmap: True
+      always_send_full_costmap: False  # send deltas, not the whole grid, every cycle
 
 # The yaml_filename does not need to be specified since it going to be set by defaults in launch.
 # If you'd rather set it in the yaml, remove the default "map" value in the tb3_simulation_launch.py
 # file & provide full path to map below. If CLI map configuration or launch default is provided, that will be used.
 map_server:
   ros__parameters:
-    yaml_filename: "/home/robit/hostel.yaml"
+    yaml_filename: "/home/robit/robit_ws/src/differential_drive_amr/maps/test1.yaml"
 
 map_saver:
   ros__parameters:
@@ -326,6 +341,7 @@ smoother_server:
 
 behavior_server:
   ros__parameters:
+    enable_stamped_cmd_vel: false
     local_costmap_topic: local_costmap/costmap_raw
     global_costmap_topic: global_costmap/costmap_raw
     local_footprint_topic: local_costmap/published_footprint
@@ -370,6 +386,7 @@ waypoint_follower:
 
 velocity_smoother:
   ros__parameters:
+    enable_stamped_cmd_vel: false
     smoothing_frequency: 20.0
     scale_velocities: False
     feedback: "OPEN_LOOP"
@@ -384,6 +401,7 @@ velocity_smoother:
 
 collision_monitor:
   ros__parameters:
+    enable_stamped_cmd_vel: false
     base_frame_id: "base_footprint"
     odom_frame_id: "odom"
     cmd_vel_in_topic: "cmd_vel_smoothed"
