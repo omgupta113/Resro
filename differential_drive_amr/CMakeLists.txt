@@ -32,8 +32,7 @@ install(
 # Also install scripts to lib directory (standard ROS2 practice for executables)
 install(
   PROGRAMS
-    scripts/imu.py
-    scripts/velocity_forwarder.py
+    scripts/stm32_drive_node.py
     scripts/robot_control_manager.py
     scripts/map_saver_service.py
     scripts/print_access_info.py

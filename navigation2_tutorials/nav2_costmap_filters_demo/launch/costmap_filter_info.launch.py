@@ -22,7 +22,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
-# from launch.substitutions import NotEqualsSubstitution
+from launch.substitutions import NotEqualsSubstitution
 from launch_ros.actions import Node, LoadComposableNodes
 from launch_ros.actions import PushRosNamespace
 from launch_ros.descriptions import ComposableNode
@@ -62,15 +62,14 @@ def generate_launch_description():
 
     declare_params_file_cmd = DeclareLaunchArgument(
         'params_file',
-        default_value=os.path.join(costmap_filters_demo_dir, 'params', 'keepout_params.yaml'),
         description='Full path to the ROS2 parameters file to use')
 
     declare_mask_yaml_file_cmd = DeclareLaunchArgument(
-        'mask',default_value='/home/robit/keepout_mask.yaml',
+        'mask',
         description='Full path to filter mask yaml file to load')
 
     declare_use_composition_cmd = DeclareLaunchArgument(
-        'use_composition', default_value='False',
+        'use_composition', default_value='True',
         description='Use composed bringup if True')
 
     declare_container_name_cmd = DeclareLaunchArgument(
@@ -124,10 +123,7 @@ def generate_launch_description():
         condition=IfCondition(use_composition),
         actions=[
             PushRosNamespace(
-                # condition=IfCondition(NotEqualsSubstitution(LaunchConfiguration('namespace'), '')),
-                condition=IfCondition(PythonExpression(["'",
-                                                        LaunchConfiguration('namespace'),
-                                                        "' != ''",])),
+                condition=IfCondition(NotEqualsSubstitution(LaunchConfiguration('namespace'), '')),
                 namespace=namespace),
             LoadComposableNodes(
                 target_container=container_name_full,

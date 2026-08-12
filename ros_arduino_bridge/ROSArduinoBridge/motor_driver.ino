@@ -144,6 +144,64 @@
     setMotorSpeed(LEFT, leftSpeed);
     setMotorSpeed(RIGHT, rightSpeed);
   }
+#elif defined CYTRON_MDD10A_MOTOR_DRIVER
+  void initMotorController() {
+    // Set direction pins as outputs
+    pinMode(LEFT_MOTOR_DIR, OUTPUT);
+    pinMode(RIGHT_MOTOR_DIR, OUTPUT);
+    
+    // Set PWM pins as outputs
+    pinMode(LEFT_MOTOR_PWM, OUTPUT);
+    pinMode(RIGHT_MOTOR_PWM, OUTPUT);
+    
+    // Initialize motors to stopped state
+    digitalWrite(LEFT_MOTOR_DIR, HIGH);
+    digitalWrite(RIGHT_MOTOR_DIR, LOW);
+    analogWrite(LEFT_MOTOR_PWM, 0);
+    analogWrite(RIGHT_MOTOR_PWM, 0);
+  }
+
+  void setMotorSpeed(int i, int spd) {
+    unsigned char reverse = 0;
+
+    if (spd < 0)
+    {
+      spd = -spd;
+      reverse = 1;
+    }
+    if (spd > 255)
+      spd = 255;
+
+    if (i == LEFT) {
+      if (reverse == 0) {
+        // Forward
+        digitalWrite(LEFT_MOTOR_DIR, HIGH);
+        analogWrite(LEFT_MOTOR_PWM, spd);
+      }
+      else {
+        // Backward
+        digitalWrite(LEFT_MOTOR_DIR, LOW);
+        analogWrite(LEFT_MOTOR_PWM, spd);
+      }
+    }
+    else /*if (i == RIGHT)*/ {
+      if (reverse == 0) {
+        // Forward
+        digitalWrite(RIGHT_MOTOR_DIR, HIGH);
+        analogWrite(RIGHT_MOTOR_PWM, spd);
+      }
+      else {
+        // Backward
+        digitalWrite(RIGHT_MOTOR_DIR, LOW);
+        analogWrite(RIGHT_MOTOR_PWM, spd);
+      }
+    }
+  }
+
+  void setMotorSpeeds(int leftSpeed, int rightSpeed) {
+    setMotorSpeed(LEFT, leftSpeed);
+    setMotorSpeed(RIGHT, rightSpeed);
+  }
 #else
   #error A motor driver must be selected!
 #endif

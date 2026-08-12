@@ -23,6 +23,16 @@
   // Right motor enable pins (R_EN, L_EN) - hardwired to 5V
 #endif
 
+#ifdef CYTRON_MDD10A_MOTOR_DRIVER
+  // Left motor MDD10A pins
+  #define LEFT_MOTOR_DIR  7    // Left motor direction
+  #define LEFT_MOTOR_PWM  6    // Left motor PWM speed
+  
+  // Right motor MDD10A pins
+  #define RIGHT_MOTOR_DIR 4    // Right motor direction
+  #define RIGHT_MOTOR_PWM 5    // Right motor PWM speed
+#endif
+
 
 void initMotorController();
 void setMotorSpeed(int i, int spd);

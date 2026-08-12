@@ -66,7 +66,9 @@
    //#define L298_MOTOR_DRIVER
 
    /* BTS7960 Motor driver */
-   #define BTS7960_MOTOR_DRIVER
+  //  #define BTS7960_MOTOR_DRIVER
+
+   #define CYTRON_MDD10A_MOTOR_DRIVER
 
 #endif
 

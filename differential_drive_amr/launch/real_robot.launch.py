@@ -1,28 +1,21 @@
 from launch import LaunchDescription
-from launch.actions import RegisterEventHandler, TimerAction , IncludeLaunchDescription, ExecuteProcess
-from launch.event_handlers import OnProcessStart
-from launch.substitutions import Command, FindExecutable, PathJoinSubstitution
+from launch.actions import ExecuteProcess, DeclareLaunchArgument, IncludeLaunchDescription
+from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
-from launch.launch_description_sources import PythonLaunchDescriptionSource
 import os
-from launch_ros.parameter_descriptions import ParameterValue
 
 def generate_launch_description():
-    # Get package share directory
     package_name = 'diffdrive_description'
-    pkg_share = FindPackageShare(package_name).find(package_name)
-    lidar_share=FindPackageShare('ydlidar_ros2_driver').find('ydlidar_ros2_driver')
-    
-    # Paths to config files
+    pkg_share    = FindPackageShare(package_name).find(package_name)
+
+    aurora_ip = LaunchConfiguration('aurora_ip')
+
     urdf_path = os.path.join(pkg_share, 'urdf', 'my_robot.urdf.xacro')
-    controller_params_path = os.path.join(pkg_share, 'config', 'my_controllers.yaml')
-    
-    # Get URDF via xacro
     robot_description_content = Command(['xacro ', urdf_path])
-    
     robot_description = {'robot_description': robot_description_content, 'use_sim_time': False}
-    
+
     robot_state_pub_node = Node(
         package='robot_state_publisher',
         executable='robot_state_publisher',
@@ -37,82 +30,60 @@ def generate_launch_description():
         parameters=[{'use_sim_time': False}]
     )
 
-    controller_manager_node = Node(
-        package='controller_manager',
-        executable='ros2_control_node',
-        parameters=[{'robot_description': robot_description_content},controller_params_path]
-        # output='screen'
+    stm32_drive_script = os.path.join(pkg_share, 'scripts', 'stm32_drive_node.py')
+    stm32_drive_node = ExecuteProcess(
+        cmd=['python3', stm32_drive_script],
+        name='stm32_drive',
+        output='screen'
     )
 
-    # Make sure controllers are loaded after controller_manager is ready
-    delayed_controller_manager = TimerAction(period=3.0, actions=[controller_manager_node])
-
-    # Spawn Controllers after controller_manager is ready
-    diff_drive_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        arguments=["diff_cont"],
-    )
-    delayed_diff_drive_spawner = RegisterEventHandler(
-        event_handler=OnProcessStart(
-            target_action=controller_manager_node,
-            on_start=[TimerAction(period=5.0,actions=[diff_drive_spawner])],
-        )
-    )
-
-    joint_broad_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        arguments=["joint_broad"],
-    )
-
-    # Delay diff_drive_spawner until controller_manager is ready
-    delayed_joint_broad_spawner = RegisterEventHandler(
-        event_handler=OnProcessStart(
-            target_action=controller_manager_node,
-            on_start=[TimerAction(period=5.0,actions=[joint_broad_spawner])],
-        )
-    )
-
-    # Delay joint_broad_spawner until controller_manager is ready
-
-    # Add EKF node
-    ekf_node = Node(
-        package='robot_localization',
-        executable='ekf_node',
-        name='ekf_filter_node',
+    # Aurora S — publishes odom → base_footprint TF and odometry.
+    # robot_frame = base_footprint avoids TF conflict with robot_state_publisher.
+    # scan_pub_period = 0.0 disables Aurora internal LiDAR (we use external YDLidar).
+    aurora_node = Node(
+        package='slamware_ros_sdk',
+        executable='slamware_ros_sdk_server_node',
+        name='slamware_ros_sdk_server_node',
         output='screen',
-        parameters=[os.path.join(pkg_share, 'config', 'ekf_new.yaml')]
+        parameters=[{
+            'ip_address': aurora_ip,
+            'robot_frame': 'base_footprint',
+            'scan_pub_period': 0.0,
+        }],
     )
 
-    # YDLidar node
+    # Static TF for YDLidar mount: base_link → laser_frame
+    # z=0.10m, yaw=π (LiDAR mounted upside-down/reversed)
+    laser_tf = Node(
+        package='tf2_ros',
+        executable='static_transform_publisher',
+        name='laser_frame_publisher',
+        arguments=['--x', '0', '--y', '0', '--z', '0.10',
+                   '--yaw', '3.14159', '--pitch', '0', '--roll', '0',
+                   '--frame-id', 'base_link',
+                   '--child-frame-id', 'laser_frame'],
+    )
+
     ydlidar_node = IncludeLaunchDescription(
-                PythonLaunchDescriptionSource([os.path.join(
-                    lidar_share,'launch','ydlidar_launch.py'
-                )])
-    )
-    # -------- IMU driver --------
-    imu_script_path = os.path.join(pkg_share, 'scripts', 'imu.py')
-    imu_node = ExecuteProcess(
-        cmd=['python3', imu_script_path],
-        name='imu_publisher',
-        output='screen'
-    )
-    velocity_script_path = os.path.join(pkg_share, 'scripts', 'velocity_forwarder.py')
-    velocity_node = ExecuteProcess(
-        cmd=['python3', velocity_script_path],
-        name='velovity_publisher',
-        output='screen'
+        PythonLaunchDescriptionSource([
+            PathJoinSubstitution([
+                FindPackageShare('ydlidar_ros2_driver'),
+                'launch',
+                'ydlidar_launch.py',
+            ])
+        ])
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'aurora_ip',
+            default_value='192.168.11.1',
+            description='IP address of the Aurora S',
+        ),
         robot_state_pub_node,
         joint_state_pub_node,
-        imu_node,
-        delayed_controller_manager,
-        delayed_diff_drive_spawner,
-        delayed_joint_broad_spawner,
-        ekf_node,
+        stm32_drive_node,
+        aurora_node,
+        laser_tf,
         ydlidar_node,
-        velocity_node
     ])
